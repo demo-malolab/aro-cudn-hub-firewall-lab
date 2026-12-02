@@ -12,8 +12,8 @@ ARO Virtualization demo: VMs share L2 inside a CUDN, while traffic between CUDNs
  │  └─────┼────┘      └──────────┘      └─────┼────┘             │        │      │           │          │
  │   CUDN-1 10.201.0.0/16              CUDN-2 10.202.0.0/16      │        │      │           │          │
  │        │                                   │                  │        │      │           │          │
- │        └─① worker UDR: 10.202/16 → fw ─────┼──────────────────┼─peering┼──────┘           │          │
- │                                            └─③ OVN to VM2 ◄───┼─peering┼── ② BGP route ◄──┘          │
+ │        └─1. worker UDR: 10.202/16 → fw ─────┼─────────────────┼─peering┼──────┘           │          │
+ │                                            └─ 3. OVN to VM2 ◄─┼─peering┼── 2. BGP route ◄─┘          │
  │                                                               │        │   10.202/16 → workers       │
  └───────────────────────────────────────────────────────────────┘        └─────────────────────────────┘
    VM1 → VM2 in the SAME CUDN never leaves OpenShift (OVN L2 / Geneve). The firewall sees nothing.
