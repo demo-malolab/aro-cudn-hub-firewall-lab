@@ -14,7 +14,7 @@ install -m 644 "$src/cudns.conf"          /etc/fwlab/cudns.conf
 install -m 644 "$src/default-policy.txt"  /etc/fwlab/default-policy.txt
 install -m 644 "$src/fwlab.nft"           /etc/nftables/fwlab.nft
 install -m 755 "$src/fwctl"               /usr/local/bin/fwctl
-install -m 755 "$src/fw-watch"            /usr/local/bin/fw-watch
+rm -f /usr/local/bin/fw-watch   # merged into fwctl (fwctl live)
 install -m 644 "$src/profile.sh"          /etc/profile.d/fwlab.sh
 if [ -f "$src/internet.enabled" ]; then touch /etc/fwlab/internet.enabled; else rm -f /etc/fwlab/internet.enabled; fi
 grep -q fwlab.nft /etc/sysconfig/nftables.conf || echo 'include "/etc/nftables/fwlab.nft"' >> /etc/sysconfig/nftables.conf

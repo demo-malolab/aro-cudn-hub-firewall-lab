@@ -1,11 +1,11 @@
 # shellcheck shell=bash
 # Render the firewall policy/tooling from the lab config and install it on the hub RHEL VM.
-STEP_DESC="Hub firewall: nftables policy (no NAT between private zones), fwctl/fw-watch/aliases"
+STEP_DESC="Hub firewall: nftables policy (no NAT between private zones), fwctl + aliases"
 
 render_firewall() { # $1 = output dir
   local out=$1 e n c pair s d sc dc el inet z
   mkdir -p "$out"
-  cp "$LAB_ROOT/firewall/fwctl" "$LAB_ROOT/firewall/fw-watch" "$LAB_ROOT/firewall/install.sh" "$out/"
+  cp "$LAB_ROOT/firewall/fwctl" "$LAB_ROOT/firewall/install.sh" "$out/"
 
   # zones
   { echo "# name  cidr   (zones: every name except aro/hub appears in the fwctl matrix)"
@@ -79,9 +79,9 @@ alias fw-log='fwctl log 30'
 alias fw-reset='fwctl reset'
 alias fw-open-all='fwctl open-all'
 alias fw-close-all='fwctl close-all'
-alias fw-live='fw-watch'
-alias fw-live-deny='fw-watch deny'
-alias fw-live-allow='fw-watch accept'
+alias fw-live='fwctl live'
+alias fw-live-deny='fwctl live deny'
+alias fw-live-allow='fwctl live accept'
 alias fw-rules='sudo nft list table inet fwlab'
 alias fw-conns='sudo conntrack -L 2>/dev/null | grep -vE "dport=(22|53) "'
 alias fw-help='fwctl help'
@@ -102,7 +102,7 @@ EOF
 step_run() {
   local tmp b64
   tmp=$(mktemp -d); render_firewall "$tmp/fw"
-  bash -n "$tmp/fw/fwctl" && bash -n "$tmp/fw/fw-watch" && sh -n "$tmp/fw/profile.sh" || die "Rendered firewall files have syntax errors ($tmp/fw)"
+  bash -n "$tmp/fw/fwctl" && sh -n "$tmp/fw/profile.sh" || die "Rendered firewall files have syntax errors ($tmp/fw)"
   cp -R "$tmp/fw" "$LAB_ROOT/.state/firewall-rendered" 2>/dev/null || true
   b64=$(COPYFILE_DISABLE=1 tar --no-xattrs -C "$tmp/fw" -czf - . 2>/dev/null | base64 | tr -d '\n')
   rm -rf "$tmp"
@@ -112,7 +112,7 @@ step_run() {
 
 step_verify() {
   local out
-  out=$(runcmd "$FW_VM" 'sysctl -n net.ipv4.ip_forward; nft list table inet fwlab >/dev/null && echo NFT_OK; test -x /usr/local/bin/fw-watch && echo TOOLS_OK; systemctl is-active firewalld || true')
+  out=$(runcmd "$FW_VM" 'sysctl -n net.ipv4.ip_forward; nft list table inet fwlab >/dev/null && echo NFT_OK; test -x /usr/local/bin/fwctl && echo TOOLS_OK; systemctl is-active firewalld || true')
   printf '%s' "$out" | grep -qx 1       || { warn "ip_forward not enabled on $FW_VM"; return 1; }
   printf '%s' "$out" | grep -q NFT_OK   || { warn "nftables table missing on $FW_VM"; return 1; }
   printf '%s' "$out" | grep -q TOOLS_OK || { warn "fw tools missing on $FW_VM"; return 1; }
