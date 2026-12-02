@@ -1,5 +1,5 @@
 # aro-cudn-hub-firewall-lab
-This is a demo to show how ARO Virtualization can segregate L2 and routing between CUDN segment happening externally to the OpenShift Cluster in a different Azure VNET
+ARO Virtualization demo: VMs share L2 inside a CUDN, while traffic between CUDNs is routed through a firewall in another Azure VNet.
 
 ```
  ┌──────────────── aro-vnet ─────────────────────────────────────┐        ┌───────── hub-vnet ──────────┐
