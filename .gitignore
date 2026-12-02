@@ -1,0 +1,11 @@
+# Secrets and per-user state — never commit
+lab.env
+*.env
+!config/*.env.example
+.state/
+.logs/
+.kube/
+.ssh/
+.bin/
+pull-secret*
+*.pem

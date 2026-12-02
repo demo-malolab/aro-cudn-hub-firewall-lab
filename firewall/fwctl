@@ -1,0 +1,58 @@
+#!/bin/bash
+# fwctl - manage the demo firewall policy (nft set inet fwlab allowed)
+#   fwctl open  A B [oneway]   allow A->B (and B->A unless 'oneway'); A/B = cudn name or CIDR
+#   fwctl close A B [oneway]   remove allow + flush matching conntrack entries
+#   fwctl open-all | close-all | reset | status | log [n]
+CONF=/etc/fwlab/cudns.conf
+[ "$1" = help ] || [ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
+cidr() { local c; c=$(awk -v n="$1" '$1==n{print $2}' "$CONF"); echo "${c:-$1}"; }
+name() { awk -v c="$1" '$2==c{print $1}' "$CONF" | grep . || echo "$1"; }
+cudns() { awk '!/^#/ && NF==2 && $1!="aro" && $1!="hub"{print $1}' "$CONF"; }
+G=$'\e[1;32m'; R=$'\e[1;31m'; Y=$'\e[1;33m'; B=$'\e[1m'; N=$'\e[0m'
+add() { nft add element inet fwlab allowed "{ $1 . $2 }" 2>/dev/null; echo "${G}OPEN ${N} $(name $1) -> $(name $2)"; }
+del() { nft delete element inet fwlab allowed "{ $1 . $2 }" 2>/dev/null
+        conntrack -D -s "$1" -d "$2" >/dev/null 2>&1; conntrack -D -s "$2" -d "$1" >/dev/null 2>&1
+        echo "${R}CLOSE${N} $(name $1) -> $(name $2)"; }
+case "$1" in
+  open|close) [ -n "$3" ] || { echo "usage: fwctl $1 A B [oneway]"; exit 1; }
+     if { [ "$2" = internet ] || [ "$3" = internet ]; } && [ ! -f /etc/fwlab/internet.enabled ]; then echo "internet demo not enabled in this lab"; exit 1; fi
+     if [ "$2" = internet ] || [ "$3" = internet ]; then z=$2; [ "$z" = internet ] && z=$3; c=$(cidr "$z")
+       if [ "$1" = open ]; then nft add element inet fwlab inet_allowed "{ $c }" 2>/dev/null; echo "${G}OPEN ${N} $z -> internet (SNAT via firewall)"
+       else nft delete element inet fwlab inet_allowed "{ $c }" 2>/dev/null; conntrack -D -s "$c" >/dev/null 2>&1; echo "${R}CLOSE${N} $z -> internet"; fi
+       exit 0; fi
+     a=$(cidr "$2"); b=$(cidr "$3"); f=add; [ "$1" = close ] && f=del
+     $f "$a" "$b"; [ "$4" = oneway ] || $f "$b" "$a" ;;
+  open-all)  for a in $(cudns); do for b in $(cudns); do [ $a != $b ] && add $(cidr $a) $(cidr $b); done; done ;;
+  close-all) nft flush set inet fwlab allowed; conntrack -F >/dev/null 2>&1; echo "${R}ALL CROSS-CUDN FLOWS CLOSED${N}" ;;
+  reset)     nft -f /etc/nftables/fwlab.nft; conntrack -F >/dev/null 2>&1; echo "${Y}policy reset to the lab default ($(cat /etc/fwlab/default-policy.txt 2>/dev/null))${N}" ;;
+  status)
+     echo "${B}Policy matrix (row=source, col=destination)${N}"
+     list=$(nft list set inet fwlab allowed)
+     inet=$(nft list set inet fwlab inet_allowed 2>/dev/null)
+     printf "%-8s" ""; for b in $(cudns); do printf "%-8s" "$b"; done; if [ -f /etc/fwlab/internet.enabled ]; then printf "%-9s\n" "internet"; else echo; fi
+     for a in $(cudns); do printf "${B}%-8s${N}" "$a"; for b in $(cudns); do
+       if [ $a = $b ]; then printf "%-8s" "  -"
+       elif echo "$list" | grep -qF "$(cidr $a) . $(cidr $b)"; then printf "${G}%-8s${N}" "ALLOW"
+       else printf "${R}%-8s${N}" "DENY"; fi; done
+       [ -f /etc/fwlab/internet.enabled ] && case $a in cudn*) if echo "$inet" | grep -qF "$(cidr $a)"; then printf "${G}%-9s${N}" "ALLOW"; else printf "${R}%-9s${N}" "DENY"; fi;; *) printf "%-9s" "  n/a";; esac
+       echo; done
+     echo; echo "${B}Counters${N}"
+     nft list chain inet fwlab forward | awk '/established/{print "  established/related: " $(NF-3) " pkts"} /@allowed counter/{print "  new allowed (private): " $(NF-3) " pkts"} /@inet_allowed counter/{print "  new allowed (internet): " $(NF-3) " pkts"} /counter.*drop/{print "  dropped:             " $(NF-3) " pkts"}'
+     nft list chain inet fwlab postrouting | awk '/masquerade/{print "  SNAT to internet:    " $(NF-3) " pkts"}' ;;
+  help) cat <<'H'
+ fw-status                 policy matrix + counters
+ fw-open-12 / fw-close-12  open/close cudn1<->cudn2 (any pair: 13, 24, 35 ...)
+ fw-open-1to3 / fw-close-1to3   one-way (any XtoY)
+ fw-open-all / fw-close-all     every cross-CUDN flow
+ fw-reset                  back to the lab default policy (see /etc/fwlab/default-policy.txt)
+ fw-open-onprem cudn3 / fw-close-onprem cudn1   on-prem <-> a CUDN (both ways)
+ fw-open-internet cudn2 / fw-close-internet cudn1  CUDN -> internet test prefixes (8.8.8.8, 1.1.1.1), SNAT
+ fw-live [cudnX]           live colored ALLOW/DENY stream (fw-live-deny, fw-live-allow)
+ fw-log                    last 30 decisions     fw-conns  tracked sessions
+ fw-dump                   tcpdump CUDN traffic  fw-rules  raw nftables
+ fw open|close <A> <B> [oneway]  any cudn name or CIDR
+H
+  ;;
+  log) journalctl -k --no-pager -g 'fwlab-' | tail -n "${2:-20}" ;;
+  *) sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

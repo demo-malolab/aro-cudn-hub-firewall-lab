@@ -1,0 +1,31 @@
+#!/bin/bash
+# fw-watch [accept|deny] [zone]  - live, colored view of firewall decisions (new flows + drops)
+#   FLOW: EAST-WEST = CUDN<->CUDN | INGRESS = external -> CUDN | EGRESS = CUDN -> external | TRANSIT = neither side a CUDN
+CONF=/etc/fwlab/cudns.conf
+[ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
+case "$1" in accept) pat='fwlab-accept';; deny) pat='fwlab-drop';; *) pat='fwlab-';; esac
+filt="${2:-$1}"; case "$filt" in accept|deny) filt="";; esac
+printf '\e[1m%-8s  %-7s  %-9s  %-26s    %-26s  %-5s %s\e[0m\n' TIME ACTION FLOW SOURCE DESTINATION PROTO PORT/TYPE
+journalctl -k -f -n 0 -o short-iso -g "$pat" | awk -v filt="$filt" -v conf="$CONF" '
+BEGIN { while ((getline l < conf) > 0) if (l !~ /^#/ && split(l, f, " ") == 2) { n++; nm[n]=f[1]; split(f[2], p, "/"); net[n]=p[1]; len[n]=p[2] }
+        split("36 35 33 32 95", pal, " "); k=0; for (i=1;i<=n;i++) if (nm[i] ~ /^cudn/) { k++; col[nm[i]]="\033[" pal[k] "m" }
+        EXT="\033[1;34m" }                                   # bold blue = anything outside the CUDNs
+function ip2n(ip,  a) { split(ip, a, "."); return ((a[1]*256+a[2])*256+a[3])*256+a[4] }
+function label(ip,   i, best, bl) { bl=-1; for (i=1;i<=n;i++) if (int(ip2n(ip)/2^(32-len[i])) == int(ip2n(net[i])/2^(32-len[i])) && len[i]>bl) { best=nm[i]; bl=len[i] } return (bl<0 ? (isprivate(ip) ? "ext" : "internet") : best) }
+function isprivate(ip,  a) { split(ip, a, "."); return (a[1]==10 || (a[1]==172 && a[2]>=16 && a[2]<=31) || (a[1]==192 && a[2]==168) || (a[1]==100 && a[2]>=64 && a[2]<=127)) }
+function color(z) { return (z in col) ? col[z] : EXT }
+function iscudn(z) { return z ~ /^cudn/ }
+{
+  delete kv; for (i=1;i<=NF;i++) if (split($i, x, "=") == 2) kv[x[1]]=x[2]
+  if (!("SRC" in kv)) next
+  act = ($0 ~ /fwlab-accept/) ? "\033[1;42;30m ALLOW \033[0m" : "\033[1;41;37m DENY  \033[0m"
+  s=kv["SRC"]; d=kv["DST"]; ls=label(s); ld=label(d)
+  if (filt != "" && ls != filt && ld != filt) next
+  if (iscudn(ls) && iscudn(ld))   flow="\033[1mEAST-WEST\033[0m"
+  else if (iscudn(ld))            flow="\033[1;34mINGRESS  \033[0m"
+  else if (iscudn(ls))            flow="\033[1;34mEGRESS   \033[0m"
+  else                            flow="\033[1;37mTRANSIT  \033[0m"
+  port = (kv["PROTO"]=="ICMP") ? "type " kv["TYPE"] : kv["DPT"]
+  printf "%-8s  %s  %s  %s%-26s\033[0m -> %s%-26s\033[0m  %-5s %s\n", substr($1,12,8), act, flow, color(ls), s " (" ls ")", color(ld), d " (" ld ")", kv["PROTO"], port
+  fflush()
+}'
